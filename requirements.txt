@@ -1,0 +1,13 @@
+numpy>=1.24,<2.0
+Pillow>=10.0
+arabic-reshaper>=3.0
+python-bidi>=0.4.2
+edge-tts>=6.1
+imageio-ffmpeg>=0.5
+google-genai>=1.0
+
+# Optional primary backend (installed automatically in GitHub Actions ubuntu-latest):
+#   macOS: brew install cairo pango gobject-introspection
+#   Debian/Ubuntu: sudo apt install libcairo2-dev libpango1.0-dev libgirepository1.0-dev
+# pycairo>=1.23
+# PyGObject>=3.44

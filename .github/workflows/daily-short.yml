@@ -1,0 +1,141 @@
+name: Daily Animated Sticks Short
+
+on:
+  schedule:
+    # Runs daily at 09:00 UTC (adjust to taste)
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      prompt_file:
+        description: "Use-case prompt path inside repo"
+        required: false
+        default: "use-cases/sahaba-daily-bilingual/PROMPT.md"
+      dry_run_social:
+        description: "Skip uploading to social media even if secrets exist"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  generate-and-publish:
+    runs-on: ubuntu-latest
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      YOUTUBE_PRIVACY_STATUS: ${{ vars.YOUTUBE_PRIVACY_STATUS || 'public' }}
+      TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
+      TIKTOK_PRIVACY_LEVEL: ${{ vars.TIKTOK_PRIVACY_LEVEL || 'PUBLIC_TO_EVERYONE' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system deps (FFmpeg, Cairo, Pango, Arabic fonts)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            libcairo2-dev \
+            libpango1.0-dev \
+            libgirepository1.0-dev \
+            gir1.2-pango-1.0 \
+            fonts-noto-core \
+            fonts-dejavu-core \
+            pkg-config
+          fc-cache -fv
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install google-genai pycairo PyGObject
+
+      - name: Verify setup
+        run: python scripts/verify_setup.py
+
+      - name: Generate today's episode spec with Gemini
+        run: |
+          PROMPT_FILE="${{ github.event.inputs.prompt_file || 'use-cases/sahaba-daily-bilingual/PROMPT.md' }}"
+          TODAY="$(date -u +%Y-%m-%d)"
+          echo "TODAY=$TODAY" >> "$GITHUB_ENV"
+          python scripts/generate_episode_with_gemini.py \
+            --prompt-file "$PROMPT_FILE" \
+            --log episodes_log.json \
+            --date "$TODAY" \
+            --out /tmp/episode_spec.json
+          SLUG="$(python -c 'import json; print(json.load(open("/tmp/episode_spec.json"))["slug"])')"
+          OUT_DIR="episodes/${TODAY}_${SLUG}"
+          echo "SLUG=$SLUG" >> "$GITHUB_ENV"
+          echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
+
+      - name: Render bilingual video (PyCairo + PangoCairo + FFmpeg)
+        run: |
+          python scripts/render_episode.py /tmp/episode_spec.json \
+            --out-dir "$OUT_DIR" \
+            --backend cairo \
+            --no-say-fallback
+
+      - name: Verify duration (10-15s) with ffprobe
+        run: |
+          for f in "$OUT_DIR/video_en.mp4" "$OUT_DIR/video_ar.mp4"; do
+            DUR="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$f")"
+            echo "$f duration: ${DUR}s"
+            python -c "d=float('$DUR'); assert 10.0 <= d <= 15.0, f'Duration {d:.2f}s outside 10-15s!'"
+          done
+
+      - name: Append episode to episodes_log.json
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          spec = json.loads(Path("/tmp/episode_spec.json").read_text(encoding="utf-8"))
+          log_path = Path("episodes_log.json")
+          log = json.loads(log_path.read_text(encoding="utf-8")) if log_path.exists() else []
+          if not isinstance(log, list):
+              log = log.get("episodes", [])
+          log.append({
+              "date": spec.get("date"),
+              "slug": spec.get("slug"),
+              "subject": spec.get("subject"),
+              "source_citation": spec.get("source_citation"),
+              "verification_notes": spec.get("verification_notes"),
+              "title_en": spec.get("metadata", {}).get("episode_title_en"),
+              "title_ar": spec.get("metadata", {}).get("episode_title_ar"),
+          })
+          log_path.write_text(json.dumps(log, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Publish to social media (YouTube Shorts & TikTok)
+        if: ${{ github.event.inputs.dry_run_social != 'true' }}
+        run: |
+          python scripts/publish_social.py "$OUT_DIR"
+
+      - name: Upload episode package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: episode-${{ env.TODAY }}-${{ env.SLUG }}
+          path: ${{ env.OUT_DIR }}/
+          retention-days: 30
+
+      - name: Commit updated episodes_log.json
+        run: |
+          git config user.name "animated-sticks-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add episodes_log.json
+          if git diff --cached --quiet; then
+            echo "No log changes to commit."
+          else
+            git commit -m "chore(log): record episode ${TODAY}_${SLUG}"
+            git push
+          fi

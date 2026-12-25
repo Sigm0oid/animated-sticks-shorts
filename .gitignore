@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+episodes/
+*.wav
+*.mp3
+*.mp4
+*.aiff
+*.tmp/
+.env

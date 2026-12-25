@@ -1,0 +1,20 @@
+[project]
+name = "animated-sticks-shorts"
+version = "0.1.0"
+description = "Reusable 2D Flash-style vertical stick-figure Shorts engine (character rig, framing, room, lip-sync, bilingual RTL Arabic & English rendering, QA contact sheets)."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24",
+    "Pillow>=10.0",
+    "arabic-reshaper>=3.0",
+    "python-bidi>=0.4.2",
+    "edge-tts>=6.1",
+    "imageio-ffmpeg>=0.5",
+]
+
+[project.optional-dependencies]
+cairo = [
+    "pycairo>=1.23",
+    "PyGObject>=3.44",
+]
