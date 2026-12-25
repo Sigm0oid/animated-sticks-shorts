@@ -19,6 +19,10 @@ def sanitize_text(text: str, lang: str = "en") -> str:
         if bad in cleaned:
             replacement = good if lang == "ar" else "peace be upon him"
             cleaned = cleaned.replace(bad, replacement)
+    # GeezaPro lacks the em-dash and ASCII hyphen glyphs; replace with Arabic comma
+    if lang == "ar":
+        cleaned = cleaned.replace(" — ", "، ").replace(" – ", "، ").replace(" - ", "، ")
+        cleaned = cleaned.replace("—", "،").replace("–", "،")
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
